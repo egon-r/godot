@@ -125,7 +125,8 @@ public:
 	bool get_jolt_flag(Axis p_axis, JoltFlag p_flag) const;
 	void set_jolt_flag(Axis p_axis, JoltFlag p_flag, bool p_enabled);
 
-	float get_applied_force() const;
+	// What the solver did to body B through this joint in the last step, in world space.
+	Vector3 get_applied_force() const;
 	float get_applied_torque() const;
 
 	virtual void rebuild() override;

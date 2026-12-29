@@ -664,21 +664,22 @@ void JoltGeneric6DOFJoint3D::set_jolt_flag(Axis p_axis, JoltFlag p_flag, bool p_
 	}
 }
 
-float JoltGeneric6DOFJoint3D::get_applied_force() const {
-	JPH::SixDOFConstraint *constraint = static_cast<JPH::SixDOFConstraint *>(jolt_ref.GetPtr());
-	ERR_FAIL_NULL_V(constraint, 0.0f);
-
-	JoltSpace3D *space = get_space();
-	ERR_FAIL_NULL_V(space, 0.0f);
-
-	const float last_step = space->get_last_step();
-	if (unlikely(last_step == 0.0f)) {
-		return 0.0f;
+Vector3 JoltGeneric6DOFJoint3D::get_applied_force() const {
+	const JPH::SixDOFConstraint *constraint = static_cast<const JPH::SixDOFConstraint *>(jolt_ref.GetPtr());
+	const JoltSpace3D *space = get_space();
+	if (constraint == nullptr || space == nullptr || space->get_last_step() == 0.0f) {
+		return Vector3();
 	}
 
-	const JPH::Vec3 total_lambda = constraint->GetTotalLambdaPosition() + constraint->GetTotalLambdaMotorTranslation();
+	// A position that is locked on all axes is solved in world space, single axes and motors in the constraint space of body A.
+	const JPH::Mat44 axes = constraint->GetBody1()->GetRotation() * constraint->GetConstraintToBody1Matrix().GetQuaternion();
+	const JPH::Vec3 lambda = constraint->GetTotalLambdaPosition();
+	bool in_world_space = true;
+	for (JoltAxis axis : { JoltAxis::TranslationX, JoltAxis::TranslationY, JoltAxis::TranslationZ }) {
+		in_world_space &= constraint->IsFixedAxis(axis) && !constraint->GetLimitsSpringSettings(axis).HasStiffness();
+	}
 
-	return total_lambda.Length() / last_step;
+	return to_godot((in_world_space ? lambda : axes * lambda) + axes * constraint->GetTotalLambdaMotorTranslation()) / space->get_last_step();
 }
 
 float JoltGeneric6DOFJoint3D::get_applied_torque() const {
