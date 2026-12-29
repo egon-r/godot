@@ -30,6 +30,7 @@
 
 #include "jolt_space_3d.h"
 
+#include "../joints/jolt_generic_6dof_joint_3d.h"
 #include "../joints/jolt_joint_3d.h"
 #include "../jolt_physics_server_3d.h"
 #include "../jolt_project_settings.h"
@@ -94,6 +95,48 @@ void JoltSpace3D::_pre_step(float p_step) {
 	}
 
 	physics_system->SetBodyActivationListener(body_activation_listener);
+}
+
+// Jolt forgets the forces on a body after each update, but they count for the whole step.
+void JoltSpace3D::_store_applied_forces() {
+	applied_forces.clear();
+
+	const JPH::BodyLockInterface &lock_iface = physics_system->GetBodyLockInterfaceNoLock();
+
+	for (JPH::EBodyType type : { JPH::EBodyType::RigidBody, JPH::EBodyType::SoftBody }) {
+		const JPH::BodyID *active_bodies = physics_system->GetActiveBodiesUnsafe(type);
+		const JPH::uint32 active_body_count = physics_system->GetNumActiveBodies(type);
+
+		for (JPH::uint32 i = 0; i < active_body_count; i++) {
+			const JPH::Body *jolt_body = lock_iface.TryGetBody(active_bodies[i]);
+			if (!jolt_body->IsDynamic()) {
+				continue;
+			}
+
+			const JPH::Vec3 force = jolt_body->GetAccumulatedForce();
+			const JPH::Vec3 torque = jolt_body->GetAccumulatedTorque();
+			if (force != JPH::Vec3::sZero() || torque != JPH::Vec3::sZero()) {
+				applied_forces.push_back({ active_bodies[i], force, torque });
+			}
+		}
+	}
+}
+
+void JoltSpace3D::_between_substeps() {
+	// Whatever entered or left an area has to be known before the next substep reports its own, like between steps.
+	physics_system->SetBodyActivationListener(nullptr);
+	contact_listener->post_substep();
+	physics_system->SetBodyActivationListener(body_activation_listener);
+
+	const JPH::BodyLockInterface &lock_iface = physics_system->GetBodyLockInterfaceNoLock();
+
+	for (const AppliedForce &applied : applied_forces) {
+		JPH::Body *jolt_body = lock_iface.TryGetBody(applied.body);
+		if (jolt_body != nullptr && jolt_body->IsActive()) {
+			jolt_body->AddForce(applied.force);
+			jolt_body->AddTorque(applied.torque);
+		}
+	}
 }
 
 void JoltSpace3D::_post_step(float p_step) {
@@ -190,7 +233,30 @@ void JoltSpace3D::step(float p_step) {
 
 	_pre_step(p_step);
 
-	const JPH::EPhysicsUpdateError update_error = physics_system->Update(p_step, 1, temp_allocator, job_system);
+	const int substeps = JoltProjectSettings::simulation_substeps;
+	last_substep = p_step / substeps;
+
+	for (SelfList<JoltGeneric6DOFJoint3D> *joint = measured_joints_list.first(); joint != nullptr; joint = joint->next()) {
+		joint->self()->reset_applied_impulse();
+	}
+
+	if (substeps > 1) {
+		_store_applied_forces();
+	}
+
+	JPH::EPhysicsUpdateError update_error = JPH::EPhysicsUpdateError::None;
+
+	for (int i = 0; i < substeps; i++) {
+		if (i > 0) {
+			_between_substeps();
+		}
+
+		update_error |= physics_system->Update(last_substep, 1, temp_allocator, job_system);
+
+		for (SelfList<JoltGeneric6DOFJoint3D> *joint = measured_joints_list.first(); joint != nullptr; joint = joint->next()) {
+			joint->self()->add_applied_impulse();
+		}
+	}
 
 	if ((update_error & JPH::EPhysicsUpdateError::ManifoldCacheFull) != JPH::EPhysicsUpdateError::None) {
 		WARN_PRINT_ONCE(vformat("Jolt Physics manifold cache exceeded capacity and contacts were ignored. "

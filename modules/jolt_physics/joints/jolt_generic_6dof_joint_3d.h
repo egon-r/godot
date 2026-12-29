@@ -33,6 +33,8 @@
 #include "../jolt_physics_server_3d.h"
 #include "jolt_joint_3d.h"
 
+#include "core/templates/self_list.h"
+
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Physics/Constraints/SixDOFConstraint.h>
@@ -75,6 +77,9 @@ class JoltGeneric6DOFJoint3D final : public JoltJoint3D {
 
 	Quaternion angular_target_rotation;
 	bool has_angular_target_rotation = false;
+
+	SelfList<JoltGeneric6DOFJoint3D> measured_element;
+	JPH::Vec3 applied_impulse = JPH::Vec3::sZero();
 
 	bool limit_enabled[AXIS_COUNT] = {};
 
@@ -124,6 +129,9 @@ public:
 
 	bool get_jolt_flag(Axis p_axis, JoltFlag p_flag) const;
 	void set_jolt_flag(Axis p_axis, JoltFlag p_flag, bool p_enabled);
+
+	void reset_applied_impulse() { applied_impulse = JPH::Vec3::sZero(); }
+	void add_applied_impulse();
 
 	// What the solver did to body B through this joint in the last step, in world space.
 	Vector3 get_applied_force() const;

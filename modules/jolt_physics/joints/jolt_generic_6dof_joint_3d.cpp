@@ -272,7 +272,8 @@ void JoltGeneric6DOFJoint3D::_drive_limit_changed(int p_axis) {
 }
 
 JoltGeneric6DOFJoint3D::JoltGeneric6DOFJoint3D(const JoltJoint3D &p_old_joint, JoltBody3D *p_body_a, JoltBody3D *p_body_b, const Transform3D &p_local_ref_a, const Transform3D &p_local_ref_b) :
-		JoltJoint3D(p_old_joint, p_body_a, p_body_b, p_local_ref_a, p_local_ref_b) {
+		JoltJoint3D(p_old_joint, p_body_a, p_body_b, p_local_ref_a, p_local_ref_b),
+		measured_element(this) {
 	rebuild();
 }
 
@@ -664,22 +665,30 @@ void JoltGeneric6DOFJoint3D::set_jolt_flag(Axis p_axis, JoltFlag p_flag, bool p_
 	}
 }
 
-Vector3 JoltGeneric6DOFJoint3D::get_applied_force() const {
+void JoltGeneric6DOFJoint3D::add_applied_impulse() {
 	const JPH::SixDOFConstraint *constraint = static_cast<const JPH::SixDOFConstraint *>(jolt_ref.GetPtr());
-	const JoltSpace3D *space = get_space();
-	if (constraint == nullptr || space == nullptr || space->get_last_step() == 0.0f) {
-		return Vector3();
+	if (constraint == nullptr || !constraint->GetEnabled()) {
+		return;
 	}
 
 	// A position that is locked on all axes is solved in world space, single axes and motors in the constraint space of body A.
-	const JPH::Mat44 axes = constraint->GetBody1()->GetRotation() * constraint->GetConstraintToBody1Matrix().GetQuaternion();
+	const JPH::Quat axes = constraint->GetBody1()->GetRotation() * constraint->GetConstraintToBody1Matrix().GetQuaternion();
 	const JPH::Vec3 lambda = constraint->GetTotalLambdaPosition();
 	bool in_world_space = true;
 	for (JoltAxis axis : { JoltAxis::TranslationX, JoltAxis::TranslationY, JoltAxis::TranslationZ }) {
 		in_world_space &= constraint->IsFixedAxis(axis) && !constraint->GetLimitsSpringSettings(axis).HasStiffness();
 	}
 
-	return to_godot((in_world_space ? lambda : axes * lambda) + axes * constraint->GetTotalLambdaMotorTranslation()) / space->get_last_step();
+	applied_impulse += (in_world_space ? lambda : axes * lambda) + axes * constraint->GetTotalLambdaMotorTranslation();
+}
+
+Vector3 JoltGeneric6DOFJoint3D::get_applied_force() const {
+	const JoltSpace3D *space = get_space();
+	if (space == nullptr || space->get_last_step() == 0.0f) {
+		return Vector3();
+	}
+
+	return to_godot(applied_impulse) / space->get_last_step();
 }
 
 float JoltGeneric6DOFJoint3D::get_applied_torque() const {
@@ -689,7 +698,7 @@ float JoltGeneric6DOFJoint3D::get_applied_torque() const {
 	JoltSpace3D *space = get_space();
 	ERR_FAIL_NULL_V(space, 0.0f);
 
-	const float last_step = space->get_last_step();
+	const float last_step = space->get_last_substep();
 	if (unlikely(last_step == 0.0f)) {
 		return 0.0f;
 	}
@@ -701,6 +710,9 @@ float JoltGeneric6DOFJoint3D::get_applied_torque() const {
 
 void JoltGeneric6DOFJoint3D::rebuild() {
 	destroy();
+
+	reset_applied_impulse();
+	measured_element.remove_from_list();
 
 	JoltSpace3D *space = get_space();
 	if (space == nullptr) {
@@ -719,6 +731,7 @@ void JoltGeneric6DOFJoint3D::rebuild() {
 	jolt_ref = _build_6dof(jolt_body_a, jolt_body_b, shifted_ref_a, shifted_ref_b);
 
 	space->add_joint(this);
+	space->add_measured_joint(&measured_element);
 
 	_update_joint();
 

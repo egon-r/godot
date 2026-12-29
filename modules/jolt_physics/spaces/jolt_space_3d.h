@@ -55,10 +55,17 @@ class JoltJoint3D;
 class JoltLayers;
 class JoltObject3D;
 class JoltPhysicsDirectSpaceState3D;
+class JoltGeneric6DOFJoint3D;
 class JoltShapedObject3D;
 class JoltSoftBody3D;
 
 class JoltSpace3D {
+	struct AppliedForce {
+		JPH::BodyID body;
+		JPH::Vec3 force;
+		JPH::Vec3 torque;
+	};
+
 	Mutex pending_objects_mutex;
 	Mutex body_call_queries_mutex;
 
@@ -66,6 +73,9 @@ class JoltSpace3D {
 	SelfList<JoltArea3D>::List area_call_queries_list;
 	SelfList<JoltShapedObject3D>::List shapes_changed_list;
 	SelfList<JoltShapedObject3D>::List needs_optimization_list;
+	SelfList<JoltGeneric6DOFJoint3D>::List measured_joints_list;
+
+	LocalVector<AppliedForce> applied_forces;
 
 	LocalVector<JPH::BodyID> pending_objects_sleeping;
 	LocalVector<JPH::BodyID> pending_objects_awake;
@@ -82,6 +92,7 @@ class JoltSpace3D {
 	JoltArea3D *default_area = nullptr;
 
 	float last_step = 0.0f;
+	float last_substep = 0.0f;
 
 	uint16_t default_area_changed_count = 0;
 
@@ -90,6 +101,8 @@ class JoltSpace3D {
 
 	void _pre_step(float p_step);
 	void _post_step(float p_step);
+	void _between_substeps();
+	void _store_applied_forces();
 
 public:
 	explicit JoltSpace3D(JPH::JobSystem *p_job_system, JPH::TempAllocator *p_temp_allocator);
@@ -140,6 +153,7 @@ public:
 	uint16_t get_default_area_changed_count() const { return default_area_changed_count; }
 
 	float get_last_step() const { return last_step; }
+	float get_last_substep() const { return last_substep; }
 
 	JPH::Body *add_object(const JoltObject3D &p_object, const JPH::BodyCreationSettings &p_settings, bool p_sleeping = false);
 	JPH::Body *add_object(const JoltObject3D &p_object, const JPH::SoftBodyCreationSettings &p_settings, bool p_sleeping = false);
@@ -163,6 +177,7 @@ public:
 	void add_joint(JoltJoint3D *p_joint);
 	void remove_joint(JPH::Constraint *p_jolt_ref);
 	void remove_joint(JoltJoint3D *p_joint);
+	void add_measured_joint(SelfList<JoltGeneric6DOFJoint3D> *p_joint) { measured_joints_list.add(p_joint); }
 
 #ifdef DEBUG_ENABLED
 	void dump_debug_snapshot(const String &p_dir);

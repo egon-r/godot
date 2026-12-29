@@ -455,7 +455,7 @@ float JoltSliderJoint3D::get_applied_force() const {
 	JoltSpace3D *space = get_space();
 	ERR_FAIL_NULL_V(space, 0.0f);
 
-	const float last_step = space->get_last_step();
+	const float last_step = space->get_last_substep();
 	if (unlikely(last_step == 0.0f)) {
 		return 0.0f;
 	}
@@ -476,7 +476,7 @@ float JoltSliderJoint3D::get_applied_torque() const {
 	JoltSpace3D *space = get_space();
 	ERR_FAIL_NULL_V(space, 0.0f);
 
-	const float last_step = space->get_last_step();
+	const float last_step = space->get_last_substep();
 	if (unlikely(last_step == 0.0f)) {
 		return 0.0f;
 	}

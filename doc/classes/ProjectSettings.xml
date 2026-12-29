@@ -2852,6 +2852,10 @@
 			Radius around physics bodies, inside which speculative contact points will be detected, in meters. This is mainly used to prevent tunneling/penetration for [RigidBody3D] nodes during simulation.
 			[b]Note:[/b] Setting this too high may result in ghost collisions, as speculative contacts are based on the closest points during the collision detection step which may not be the actual closest points by the time the two bodies hit.
 		</member>
+		<member name="physics/jolt_physics_3d/simulation/substeps" type="int" setter="" getter="" default="1">
+			Number of equal parts that a physics tick is simulated in. Collisions are found and joints are solved in each part. Stiff springs, chains of joints, and light bodies under strong forces become more stable, much like with a higher [member physics/common/physics_ticks_per_second], but scripts still run once per tick. The cost of the simulation grows about in proportion. Contacts are reported once per tick, with the impulses of all parts added up.
+			[b]Note:[/b] Forces applied by scripts stay the same for the whole tick. A spring that a script calculates from the position once per tick gains energy with more than one substep, so it needs more damping, or a joint in its place.
+		</member>
 		<member name="physics/jolt_physics_3d/simulation/use_enhanced_internal_edge_removal" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], enables Jolt's enhanced internal edge removal for [RigidBody3D]. This can help alleviate ghost collisions when, for example, a [RigidBody3D] collides with the edges of two perfectly joined [BoxShape3D]. The removal only applies to edges internal to a single body, meaning edges between separate bodies can still cause ghost collisions.
 		</member>

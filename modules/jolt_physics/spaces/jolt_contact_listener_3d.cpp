@@ -409,7 +409,24 @@ void JoltContactListener3D::_evaluate_area_overlap(const JoltArea3D &p_area, con
 	}
 }
 
-void JoltContactListener3D::_flush_contacts() {
+Vector3 JoltContactListener3D::Manifold::get_total_impulse() const {
+	Vector3 total;
+	for (const Contact &contact : contacts) {
+		total += contact.impulse1;
+	}
+
+	return total;
+}
+
+void JoltContactListener3D::Manifold::add_impulse(const Vector3 &p_impulse) {
+	const Vector3 share = p_impulse / MAX((int)contacts.size(), 1);
+	for (Contact &contact : contacts) {
+		contact.impulse1 += share;
+	}
+}
+
+// Keeps the deepest contacts that a pair of shapes had in any substep, with the impulses of all substeps.
+void JoltContactListener3D::_keep_contacts() {
 	thread_local AHashMap<JPH::SubShapeIDPair, Manifold *, ShapePairHasher> deepest_manifolds;
 
 	for (ThreadLocals &tl : ThreadLocals::instances) {
@@ -422,21 +439,16 @@ void JoltContactListener3D::_flush_contacts() {
 	}
 
 	for (const KeyValue<JPH::SubShapeIDPair, Manifold *> &E : deepest_manifolds) {
-		const JPH::SubShapeIDPair &shape_pair = E.key;
-		const Manifold &manifold = *E.value;
+		Manifold &manifold = *E.value;
+		Manifold *kept_manifold = kept_manifolds.getptr(E.key);
 
-		JoltBody3D *body1 = space->try_get_body(shape_pair.GetBody1ID());
-		ERR_CONTINUE(body1 == nullptr);
-
-		JoltBody3D *body2 = space->try_get_body(shape_pair.GetBody2ID());
-		ERR_CONTINUE(body2 == nullptr);
-
-		const int shape_index1 = body1->find_shape_index(shape_pair.GetSubShapeID1());
-		const int shape_index2 = body2->find_shape_index(shape_pair.GetSubShapeID2());
-
-		for (const Contact &contact : manifold.contacts) {
-			body1->add_contact(body2, manifold.depth, shape_index1, shape_index2, manifold.normal1, contact.point1, contact.point2, contact.velocity1, contact.velocity2, contact.impulse1);
-			body2->add_contact(body1, manifold.depth, shape_index2, shape_index1, -manifold.normal1, contact.point2, contact.point1, contact.velocity2, contact.velocity1, -contact.impulse1);
+		if (kept_manifold == nullptr) {
+			kept_manifolds.insert(E.key, manifold);
+		} else if (manifold.depth > kept_manifold->depth) {
+			manifold.add_impulse(kept_manifold->get_total_impulse());
+			*kept_manifold = manifold;
+		} else {
+			kept_manifold->add_impulse(manifold.get_total_impulse());
 		}
 	}
 
@@ -445,6 +457,34 @@ void JoltContactListener3D::_flush_contacts() {
 	for (ThreadLocals &tl : ThreadLocals::instances) {
 		tl.manifolds.clear();
 	}
+}
+
+void JoltContactListener3D::_report_contacts(const Manifold &p_manifold) {
+	const JPH::SubShapeIDPair &shape_pair = p_manifold.shape_pair;
+
+	JoltBody3D *body1 = space->try_get_body(shape_pair.GetBody1ID());
+	ERR_FAIL_NULL(body1);
+
+	JoltBody3D *body2 = space->try_get_body(shape_pair.GetBody2ID());
+	ERR_FAIL_NULL(body2);
+
+	const int shape_index1 = body1->find_shape_index(shape_pair.GetSubShapeID1());
+	const int shape_index2 = body2->find_shape_index(shape_pair.GetSubShapeID2());
+
+	for (const Contact &contact : p_manifold.contacts) {
+		body1->add_contact(body2, p_manifold.depth, shape_index1, shape_index2, p_manifold.normal1, contact.point1, contact.point2, contact.velocity1, contact.velocity2, contact.impulse1);
+		body2->add_contact(body1, p_manifold.depth, shape_index2, shape_index1, -p_manifold.normal1, contact.point2, contact.point1, contact.velocity2, contact.velocity1, -contact.impulse1);
+	}
+}
+
+void JoltContactListener3D::_flush_contacts() {
+	_keep_contacts();
+
+	for (const KeyValue<JPH::SubShapeIDPair, Manifold> &E : kept_manifolds) {
+		_report_contacts(E.value);
+	}
+
+	kept_manifolds.clear();
 }
 
 void JoltContactListener3D::_flush_area_body_events() {
@@ -576,6 +616,14 @@ void JoltContactListener3D::pre_step() {
 #ifdef DEBUG_ENABLED
 	debug_contact_count = 0;
 #endif
+}
+
+void JoltContactListener3D::post_substep() {
+	const MutexLock lock(ThreadLocals::instances_mutex);
+
+	_keep_contacts();
+	_flush_area_soft_body_events();
+	_flush_area_body_events();
 }
 
 void JoltContactListener3D::post_step() {

@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/os/mutex.h"
+#include "core/templates/a_hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/hashfuncs.h"
 #include "core/templates/local_vector.h"
@@ -79,6 +80,9 @@ class JoltContactListener3D final
 		TightLocalVector<Contact> contacts;
 		Vector3 normal1;
 		float depth = 0.0f;
+
+		Vector3 get_total_impulse() const;
+		void add_impulse(const Vector3 &p_impulse);
 	};
 
 	struct ThreadLocals {
@@ -107,6 +111,9 @@ class JoltContactListener3D final
 	HashSet<JPH::SubShapeIDPair, ShapePairHasher> area_soft_body_overlaps;
 
 	JoltSpace3D *space = nullptr;
+
+	// Contacts of the substeps before the last one.
+	AHashMap<JPH::SubShapeIDPair, Manifold, ShapePairHasher> kept_manifolds;
 
 #ifdef DEBUG_ENABLED
 	PackedVector3Array debug_contacts;
@@ -143,6 +150,8 @@ class JoltContactListener3D final
 	void _evaluate_area_overlap(const JoltArea3D &p_area, const JoltBody3D &p_body, const JPH::SubShapeIDPair &p_shape_pair);
 	void _evaluate_area_overlap(const JoltArea3D &p_area, const JoltSoftBody3D &p_body, const JPH::SubShapeIDPair &p_shape_pair);
 
+	void _keep_contacts();
+	void _report_contacts(const Manifold &p_manifold);
 	void _flush_contacts();
 	void _flush_area_body_events();
 	void _flush_area_soft_body_events();
@@ -155,6 +164,7 @@ public:
 			space(p_space) {}
 
 	void pre_step();
+	void post_substep();
 	void post_step();
 
 #ifdef DEBUG_ENABLED
